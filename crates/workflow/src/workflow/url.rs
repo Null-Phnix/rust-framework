@@ -264,9 +264,19 @@ impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequest<S> for Resume<T> {
         }
 
         let request = Request::from_request(request, state).await?;
-        request
-            .validate_signature(&[])
-            .map_err(|invalid| Error::new(StatusCode::FORBIDDEN, invalid))?;
+
+        // The token and value are read from the query below, so no ignored parameter may stand in for them...
+        let mut app = Context::expect("laravel::workflow::Resume").config().app.clone();
+        app.signed_url_ignore.clear();
+        signed::verify(
+            &app,
+            &request.origin(),
+            request.path(),
+            request.uri().query(),
+            &[],
+            crate::clock::system_now(),
+        )
+        .map_err(|invalid| Error::new(StatusCode::FORBIDDEN, invalid))?;
 
         // The signature covers the query as it arrived, so read it raw, before input middleware...
         let query: Vec<(String, String)> =

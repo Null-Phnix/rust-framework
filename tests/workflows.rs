@@ -523,6 +523,57 @@ async fn a_webhook_url_resumes_the_wait_with_the_request_body() {
     assert_eq!(output(&app, run.id()).await, Some(serde_json::json!({ "total": 4200 })));
 }
 
+fn app_ignoring_workflow_value() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(|config, _| {
+            config.app.signed_url_ignore = vec!["workflow_value".into()];
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn a_webhook_url_refuses_an_unsigned_value_even_when_the_application_ignores_the_parameter() {
+    let app = app_ignoring_workflow_value();
+    let run = app
+        .workflow(AwaitCallback {
+            token: "scans.2".into(),
+        })
+        .await;
+    let url = app
+        .scope(async || workflow::webhook_url("scans.2").unwrap().to_string())
+        .await;
+
+    // A value in the query takes the place of the body, so an unsigned one must not resume the run...
+    let forged = path(&url).replacen('?', "?workflow_value=%22forged%22&", 1);
+    app.post(forged)
+        .json(serde_json::json!("sent"))
+        .await
+        .assert_forbidden();
+    run.assert_waiting_for("scans.2");
+
+    app.post(path(&url))
+        .json(serde_json::json!("sent"))
+        .await
+        .assert_status(202);
+    assert_eq!(output(&app, run.id()).await, Some("sent".into()));
+}
+
+#[tokio::test]
+async fn a_resume_url_verifies_even_when_the_application_ignores_its_value_parameter() {
+    let app = app_ignoring_workflow_value();
+    let run = app
+        .workflow(AwaitCallback {
+            token: "expenses.9".into(),
+        })
+        .await;
+    let link = app
+        .scope(async || workflow::resume_url("expenses.9", "approved").unwrap().to_string())
+        .await;
+    app.get(path(&link)).await.assert_status(202);
+    assert_eq!(output(&app, run.id()).await, Some("approved".into()));
+}
+
 #[derive(Queueable)]
 struct AskManager {
     overlap: bool,
